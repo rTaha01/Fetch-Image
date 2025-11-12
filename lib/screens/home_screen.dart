@@ -15,146 +15,207 @@ class _HomeScreenState extends State<HomeScreen>
     with SingleTickerProviderStateMixin {
   final ImageService _imageService = ImageService();
   String? _imageUrl;
-  Color _backgroundColor = const Color(0xFFF5F5F5);
-  bool _isLoading = true;
+  List<Color> _gradientColors = [
+    const Color(0xFFF5F5F5),
+    const Color(0xFFE0E0E0)
+  ];
+  bool _isLoadingApi = false;
+  bool _isImageLoaded = false;
   String? _errorMessage;
-  late AnimationController _backgroundColorController;
-  late Animation<Color?> _backgroundColorAnimation;
+  late AnimationController _gradientController;
+  List<Color> _previousGradientColors = [
+    const Color(0xFFF5F5F5),
+    const Color(0xFFE0E0E0)
+  ];
 
   @override
   void initState() {
     super.initState();
-    _backgroundColorController = AnimationController(
-      duration: const Duration(milliseconds: 800),
+    _gradientController = AnimationController(
+      duration: const Duration(milliseconds: 1000),
       vsync: this,
-    );
-    _backgroundColorAnimation = ColorTween().animate(
-      CurvedAnimation(
-        parent: _backgroundColorController,
-        curve: Curves.easeInOut,
-      ),
     );
     _fetchImage();
   }
 
   @override
   void dispose() {
-    _backgroundColorController.dispose();
+    _gradientController.dispose();
     super.dispose();
   }
 
   Future<void> _fetchImage() async {
     setState(() {
-      _isLoading = true;
+      _isLoadingApi = true;
+      _isImageLoaded = false;
       _errorMessage = null;
     });
 
     try {
       final imageUrl = await _imageService.fetchRandomImageUrl();
-      
+
       if (mounted) {
         setState(() {
           _imageUrl = imageUrl;
+          _isLoadingApi = false;
         });
-        
-        await _extractImageColor(imageUrl);
-        
-        if (mounted) {
-          setState(() {
-            _isLoading = false;
-          });
-        }
       }
     } catch (e) {
       if (mounted) {
         setState(() {
-          _isLoading = false;
+          _isLoadingApi = false;
+          _isImageLoaded = false;
           _errorMessage = e.toString().replaceAll('Exception: ', '');
         });
       }
     }
   }
 
-  Future<void> _extractImageColor(String imageUrl) async {
+  Future<void> _onImageLoaded() async {
+    setState(() {
+      _isImageLoaded = true;
+    });
+
+    if (_imageUrl != null) {
+      await _extractImageColors(_imageUrl!);
+    }
+  }
+
+  Future<void> _extractImageColors(String imageUrl) async {
     try {
       final imageProvider = CachedNetworkImageProvider(imageUrl);
       final paletteGenerator = await PaletteGenerator.fromImageProvider(
         imageProvider,
-        maximumColorCount: 5,
+        size: const Size(200, 200),
+        maximumColorCount: 20,
       );
 
-      Color? dominantColor;
+      List<PaletteColor> sortedColors = [];
+
       
       if (paletteGenerator.dominantColor != null) {
-        dominantColor = paletteGenerator.dominantColor!.color;
-      } else if (paletteGenerator.vibrantColor != null) {
-        dominantColor = paletteGenerator.vibrantColor!.color;
-      } else if (paletteGenerator.mutedColor != null) {
-        dominantColor = paletteGenerator.mutedColor!.color;
-      } else if (paletteGenerator.colors.isNotEmpty) {
-        dominantColor = paletteGenerator.colors.first;
+        sortedColors.add(paletteGenerator.dominantColor!);
+      }
+      if (paletteGenerator.vibrantColor != null) {
+        sortedColors.add(paletteGenerator.vibrantColor!);
+      }
+      if (paletteGenerator.darkVibrantColor != null) {
+        sortedColors.add(paletteGenerator.darkVibrantColor!);
+      }
+      if (paletteGenerator.lightVibrantColor != null) {
+        sortedColors.add(paletteGenerator.lightVibrantColor!);
+      }
+      if (paletteGenerator.mutedColor != null) {
+        sortedColors.add(paletteGenerator.mutedColor!);
+      }
+      if (paletteGenerator.darkMutedColor != null) {
+        sortedColors.add(paletteGenerator.darkMutedColor!);
       }
 
-      if (dominantColor != null && mounted) {
-        final adjustedColor = _adjustColorBrightness(
-          dominantColor,
-          Theme.of(context).brightness,
-        );
+      
+      sortedColors.sort((a, b) => b.population.compareTo(a.population));
+
+      List<Color> extractedColors = [];
+
+      
+      for (final paletteColor in sortedColors) {
+        if (extractedColors.length >= 3) break;
+        if (!_isSimilarColor(paletteColor.color, extractedColors)) {
+          extractedColors.add(paletteColor.color);
+        }
+      }
+
+      
+      if (extractedColors.length < 2) {
+        final allColors = paletteGenerator.colors.toList();
+        for (final color in allColors) {
+          if (extractedColors.length >= 3) break;
+          if (!_isSimilarColor(color, extractedColors)) {
+            extractedColors.add(color);
+          }
+        }
+      }
+
+      if (extractedColors.isNotEmpty && mounted) {
         
-        _backgroundColorController.reset();
-        _backgroundColorAnimation = ColorTween(
-          begin: _backgroundColor,
-          end: adjustedColor,
-        ).animate(
-          CurvedAnimation(
-            parent: _backgroundColorController,
-            curve: Curves.easeInOut,
-          ),
-        );
+        final adjustedColors = extractedColors.map((color) {
+          return _adjustColorBrightness(
+            color,
+            Theme.of(context).brightness,
+          );
+        }).toList();
+
         
+        if (adjustedColors.length == 1) {
+          final baseColor = adjustedColors[0];
+          final hsl = HSLColor.fromColor(baseColor);
+          
+          adjustedColors.add(
+            hsl.withHue((hsl.hue + 30) % 360).toColor(),
+          );
+        }
+
         setState(() {
-          _backgroundColor = adjustedColor;
+          _previousGradientColors = List.from(_gradientColors);
+          _gradientColors = adjustedColors;
         });
-        
-        _backgroundColorController.forward();
+
+        _gradientController.reset();
+        _gradientController.forward();
       }
     } catch (e) {
-      // Fallback to default color if extraction fails
+      
       if (mounted) {
         final brightness = Theme.of(context).brightness;
-        final fallbackColor = brightness == Brightness.dark
-            ? const Color(0xFF1A1A1A)
-            : const Color(0xFFF5F5F5);
-        
-        _backgroundColorController.reset();
-        _backgroundColorAnimation = ColorTween(
-          begin: _backgroundColor,
-          end: fallbackColor,
-        ).animate(
-          CurvedAnimation(
-            parent: _backgroundColorController,
-            curve: Curves.easeInOut,
-          ),
-        );
-        
+        final fallbackColors = brightness == Brightness.dark
+            ? [const Color(0xFF1A1A1A), const Color(0xFF2A2A2A)]
+            : [const Color(0xFFF5F5F5), const Color(0xFFE0E0E0)];
+
         setState(() {
-          _backgroundColor = fallbackColor;
+          _previousGradientColors = List.from(_gradientColors);
+          _gradientColors = fallbackColors;
         });
-        
-        _backgroundColorController.forward();
+
+        _gradientController.reset();
+        _gradientController.forward();
       }
     }
   }
 
+  bool _isSimilarColor(Color color, List<Color> colors) {
+    if (colors.isEmpty) return false;
+
+    for (final existingColor in colors) {
+      final rDiff =
+          ((color.r * 255.0).round() - (existingColor.r * 255.0).round()).abs();
+      final gDiff =
+          ((color.g * 255.0).round() - (existingColor.g * 255.0).round()).abs();
+      final bDiff =
+          ((color.b * 255.0).round() - (existingColor.b * 255.0).round()).abs();
+
+      
+      if (rDiff < 50 && gDiff < 50 && bDiff < 50) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   Color _adjustColorBrightness(Color color, Brightness brightness) {
+    final hsl = HSLColor.fromColor(color);
+
     if (brightness == Brightness.dark) {
-      // Darken for dark mode
-      final hsl = HSLColor.fromColor(color);
-      return hsl.withLightness((hsl.lightness * 0.3).clamp(0.0, 1.0)).toColor();
+      
+      return hsl
+          .withLightness((hsl.lightness * 0.4).clamp(0.15, 0.5))
+          .withSaturation((hsl.saturation * 0.8).clamp(0.3, 1.0))
+          .toColor();
     } else {
-      // Lighten for light mode
-      final hsl = HSLColor.fromColor(color);
-      return hsl.withLightness((0.7 + hsl.lightness * 0.3).clamp(0.0, 1.0)).toColor();
+      
+      return hsl
+          .withLightness((0.6 + hsl.lightness * 0.3).clamp(0.5, 0.85))
+          .withSaturation((hsl.saturation * 0.6).clamp(0.2, 1.0))
+          .toColor();
     }
   }
 
@@ -164,26 +225,56 @@ class _HomeScreenState extends State<HomeScreen>
     final isDark = brightness == Brightness.dark;
 
     return AnimatedBuilder(
-      animation: _backgroundColorAnimation,
+      animation: _gradientController,
       builder: (context, child) {
-        return Scaffold(
-          backgroundColor: _backgroundColorAnimation.value ?? _backgroundColor,
-          body: SafeArea(
-            child: Center(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20.0),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    if (_isLoading && _imageUrl == null)
-                      _buildLoadingState(isDark)
-                    else if (_errorMessage != null)
-                      _buildErrorState(isDark)
-                    else
-                      _buildImageContent(isDark),
-                    const SizedBox(height: 40),
-                    _buildFetchButton(isDark),
-                  ],
+        
+        final interpolatedColors = <Color>[];
+        final maxLength = _gradientColors.length > _previousGradientColors.length
+            ? _gradientColors.length
+            : _previousGradientColors.length;
+
+        for (int i = 0; i < maxLength; i++) {
+          final prevColor = i < _previousGradientColors.length
+              ? _previousGradientColors[i]
+              : _previousGradientColors.last;
+          final nextColor =
+              i < _gradientColors.length ? _gradientColors[i] : _gradientColors.last;
+
+          interpolatedColors.add(
+            Color.lerp(prevColor, nextColor, _gradientController.value) ??
+                nextColor,
+          );
+        }
+
+        return Container(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: interpolatedColors.isNotEmpty
+                  ? interpolatedColors
+                  : _gradientColors,
+            ),
+          ),
+          child: Scaffold(
+            backgroundColor: Colors.transparent,
+            body: SafeArea(
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20.0),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      if (_isLoadingApi && _imageUrl == null)
+                        _buildInitialLoadingState(isDark)
+                      else if (_errorMessage != null)
+                        _buildErrorState(isDark)
+                      else if (_imageUrl != null)
+                        _buildImageContent(isDark),
+                      const SizedBox(height: 40),
+                      _buildFetchButton(isDark),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -193,20 +284,25 @@ class _HomeScreenState extends State<HomeScreen>
     );
   }
 
-  Widget _buildLoadingState(bool isDark) {
+  Widget _buildInitialLoadingState(bool isDark) {
     return Semantics(
       label: 'Loading image',
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          CircularProgressIndicator(
-            color: isDark ? Colors.white : Colors.black,
+          SizedBox(
+            width: 60,
+            height: 60,
+            child: CircularProgressIndicator(
+              strokeWidth: 4,
+              color: isDark ? Colors.white : Colors.black,
+            ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 20),
           Text(
             'Loading image...',
             style: TextStyle(
-              fontSize: 16,
+              fontSize: 18,
               fontWeight: FontWeight.w500,
               color: isDark ? Colors.white : Colors.black,
             ),
@@ -224,15 +320,15 @@ class _HomeScreenState extends State<HomeScreen>
         children: [
           Icon(
             Icons.error_outline,
-            size: 64,
+            size: 80,
             color: isDark ? Colors.red[300] : Colors.red[700],
             semanticLabel: 'Error icon',
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 20),
           Text(
             _errorMessage ?? 'An error occurred',
             style: TextStyle(
-              fontSize: 16,
+              fontSize: 18,
               fontWeight: FontWeight.w500,
               color: isDark ? Colors.red[300] : Colors.red[700],
             ),
@@ -244,96 +340,142 @@ class _HomeScreenState extends State<HomeScreen>
   }
 
   Widget _buildImageContent(bool isDark) {
-    if (_imageUrl == null) return const SizedBox.shrink();
-
     return Semantics(
-      label: 'Random image',
+      label: 'Random image from Unsplash',
       image: true,
       child: SizedBox(
         width: MediaQuery.of(context).size.width * 0.85,
         child: AspectRatio(
           aspectRatio: 1.0,
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(12),
-            child: Stack(
-              children: [
-                CachedNetworkImage(
-                  imageUrl: _imageUrl!,
-                  fit: BoxFit.cover,
-                  placeholder: (context, url) => Container(
-                    color: Colors.grey[300],
-                    child: Center(
-                      child: CircularProgressIndicator(
-                        color: isDark ? Colors.white : Colors.black,
+            borderRadius: BorderRadius.circular(16),
+            child: CachedNetworkImage(
+              imageUrl: _imageUrl!,
+              fit: BoxFit.cover,
+              placeholder: (context, url) => Container(
+                decoration: BoxDecoration(
+                  color: isDark ? Colors.grey[850] : Colors.grey[200],
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Center(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      SizedBox(
+                        width: 40,
+                        height: 40,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 3,
+                          color: isDark ? Colors.white70 : Colors.black54,
+                        ),
                       ),
-                    ),
-                  ),
-                  errorWidget: (context, url, error) => Container(
-                    color: Colors.grey[300],
-                    child: const Icon(
-                      Icons.error_outline,
-                      color: Colors.red,
-                      size: 48,
-                    ),
-                  ),
-                  fadeInDuration: const Duration(milliseconds: 500),
-                  fadeOutDuration: const Duration(milliseconds: 300),
-                )
-                    .animate()
-                    .fadeIn(duration: 500.ms, curve: Curves.easeOut)
-                    .scale(
-                      begin: const Offset(0.95, 0.95),
-                      end: const Offset(1.0, 1.0),
-                      duration: 500.ms,
-                      curve: Curves.easeOut,
-                    ),
-                if (_isLoading)
-                  Container(
-                    color: Colors.black.withValues(alpha: 0.1),
-                    child: Center(
-                      child: CircularProgressIndicator(
-                        color: isDark ? Colors.white : Colors.black,
+                      const SizedBox(height: 12),
+                      Text(
+                        'Loading...',
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: isDark ? Colors.white70 : Colors.black54,
+                        ),
                       ),
-                    ),
+                    ],
                   ),
-              ],
+                ),
+              ),
+              errorWidget: (context, url, error) => Container(
+                decoration: BoxDecoration(
+                  color: isDark ? Colors.grey[850] : Colors.grey[200],
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Center(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        Icons.broken_image_outlined,
+                        color: isDark ? Colors.red[300] : Colors.red[700],
+                        size: 60,
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'Failed to load image',
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: isDark ? Colors.red[300] : Colors.red[700],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              fadeInDuration: const Duration(milliseconds: 400),
+              fadeOutDuration: const Duration(milliseconds: 200),
+              imageBuilder: (context, imageProvider) {
+                
+                if (!_isImageLoaded) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    _onImageLoaded();
+                  });
+                }
+                return Container(
+                  decoration: BoxDecoration(
+                    image: DecorationImage(
+                      image: imageProvider,
+                      fit: BoxFit.cover,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.3),
+                        blurRadius: 20,
+                        offset: const Offset(0, 10),
+                      ),
+                    ],
+                  ),
+                );
+              },
             ),
           ),
         ),
       ),
     )
         .animate()
-        .shimmer(delay: 200.ms, duration: 1000.ms)
-        .then()
-        .fadeIn(duration: 500.ms);
+        .fadeIn(duration: 400.ms, curve: Curves.easeOut)
+        .scale(
+          begin: const Offset(0.95, 0.95),
+          end: const Offset(1.0, 1.0),
+          duration: 400.ms,
+          curve: Curves.easeOut,
+        );
   }
 
   Widget _buildFetchButton(bool isDark) {
+    final isLoading = _isLoadingApi || !_isImageLoaded;
+
     return Semantics(
       label: 'Fetch another random image',
       hint: 'Loads a new random image from the API',
       button: true,
-      enabled: !_isLoading,
+      enabled: !isLoading,
       child: SizedBox(
-        width: 120,
+        width: 140,
+        height: 56,
         child: ElevatedButton(
-          onPressed: _isLoading ? null : _fetchImage,
+          onPressed: isLoading ? null : _fetchImage,
           style: ElevatedButton.styleFrom(
             backgroundColor: isDark ? Colors.grey[800] : Colors.black,
             foregroundColor: Colors.white,
-            padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 16),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(25),
-            ),
-            elevation: 5,
             disabledBackgroundColor: isDark ? Colors.grey[700] : Colors.grey[400],
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(28),
+            ),
+            elevation: 6,
+            shadowColor: Colors.black.withValues(alpha: 0.3),
           ),
-          child: _isLoading
+          child: isLoading
               ? const SizedBox(
-                  height: 20,
-                  width: 20,
+                  height: 24,
+                  width: 24,
                   child: CircularProgressIndicator(
-                    strokeWidth: 2,
+                    strokeWidth: 2.5,
                     valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
                   ),
                 )
@@ -347,7 +489,6 @@ class _HomeScreenState extends State<HomeScreen>
                 ),
         ),
       ),
-    ).animate().fadeIn(delay: 300.ms);
+    ).animate().fadeIn(delay: 300.ms, duration: 400.ms);
   }
 }
-

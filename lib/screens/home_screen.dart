@@ -347,9 +347,33 @@ class _HomeScreenState extends State<HomeScreen>
         width: MediaQuery.of(context).size.width * 0.85,
         child: AspectRatio(
           aspectRatio: 1.0,
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(16),
-            child: CachedNetworkImage(
+          child: Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(24),
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: _gradientColors,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: _gradientColors.first.withValues(alpha: 0.4),
+                  blurRadius: 30,
+                  spreadRadius: 15,
+                  offset: const Offset(-5, -5),
+                ),
+                BoxShadow(
+                  color: _gradientColors.last.withValues(alpha: 0.4),
+                  blurRadius: 30,
+                  spreadRadius: 15,
+                  offset: const Offset(10, 10),
+                ),
+              ],
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(16),
+              child: CachedNetworkImage(
               imageUrl: _imageUrl!,
               fit: BoxFit.cover,
               placeholder: (context, url) => Container(
@@ -422,16 +446,10 @@ class _HomeScreenState extends State<HomeScreen>
                       image: imageProvider,
                       fit: BoxFit.cover,
                     ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.3),
-                        blurRadius: 20,
-                        offset: const Offset(0, 10),
-                      ),
-                    ],
                   ),
                 );
               },
+            ),
             ),
           ),
         ),
